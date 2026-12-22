@@ -27,6 +27,12 @@
 ; ---------- APRES (corrigé) ----------
 ; Copie ce bloc dans ton script, à la place de ton ancien try/finally.
 
+; Quand CE fichier est lance seul, AutoHotkey charge le script (ce qui
+; verifie la syntaxe, dont l'erreur FINALLY) puis se termine tout de
+; suite avec le code 0. NE COPIE PAS cette ligne dans ton script :
+; copie uniquement le bloc corrige dans CorrigerExemple() ci-dessous.
+ExitApp(0)
+
 CorrigerExemple()
 {
     GatherStartTime := 0

@@ -60,7 +60,14 @@ jobs:
         run: |
           $out = "$env:RUNNER_TEMP\fix-out.txt"
           $err = "$env:RUNNER_TEMP\fix-err.txt"
-          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'fix-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'fix-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $p.WaitForExit(60000)) {
+            Write-Host "AutoHotkey bloque, fenetres ouvertes :"
+            Get-Process AutoHotkey64 -ErrorAction SilentlyContinue | Format-Table Id, MainWindowTitle, Responding -AutoSize
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "Delai depasse (60s) pour fix-finally-block.ahk"
+          }
+          $p.Refresh()
           Write-Host "Code de sortie : $($p.ExitCode)"
           $text = ""
           if (Test-Path $out) { $text += Get-Content $out -Raw }
