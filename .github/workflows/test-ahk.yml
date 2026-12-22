@@ -107,161 +107,14 @@ jobs:
           if ($log -notmatch 'TOUS LES TESTS PASSENT') { throw "Le message de succes est absent de test-result.log" }
           Write-Host "OK : tous les tests logiques passent"
 
-      - name: Diagnostic - bissection du fichier de test
-        if: always()
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          function Get-UiaText($targetPid) {
-            $root = [System.Windows.Automation.AutomationElement]::RootElement
-            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $targetPid)
-            $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
-            $parts = @()
-            foreach ($w in $wins) {
-              if ($w.Current.Name) { $parts += "WIN:" + $w.Current.Name }
-              $all = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-              foreach ($el in $all) { $n = $el.Current.Name; if ($n) { $parts += $n } }
-            }
-            return ($parts -join " | ")
-          }
-
-          $cands = @{}
-          $cands['singleinstance'] = @'
-          #Requires AutoHotkey v2.0
-          #SingleInstance Force
-          ExitApp(0)
-          '@
-          $cands['try-single-line'] = @'
-          #Requires AutoHotkey v2.0
-          try FileDelete(A_ScriptDir . "\no-such-file-xyz.log")
-          ExitApp(0)
-          '@
-          $cands['ternary'] = @'
-          #Requires AutoHotkey v2.0
-          F(1 > 0 ? 10 : 20)
-          ExitApp(1 > 0 ? 0 : 1)
-          F(n)
-          {
-              x := n
-          }
-          '@
-          $cands['global-multi'] = @'
-          #Requires AutoHotkey v2.0
-          G1 := 0
-          G2 := ""
-          F()
-          G2 .= "x"
-          ExitApp(0)
-          F()
-          {
-              global G1, G2
-              G1 := 5
-          }
-          '@
-          $cands['backtick-n'] = @'
-          #Requires AutoHotkey v2.0
-          FileAppend("hello" . "`n", A_ScriptDir . "\cand-backtick.log")
-          ExitApp(0)
-          '@
-          $cands['unreachable-after-return'] = @'
-          #Requires AutoHotkey v2.0
-          F()
-          {
-              Return
-              x := 1
-          }
-          ExitApp(0)
-          '@
-          $cands['unreachable-after-try'] = @'
-          #Requires AutoHotkey v2.0
-          F()
-          {
-              try {
-                  Return
-              } finally {
-                  x := 1
-              }
-              x := 2
-          }
-          ExitApp(0)
-          '@
-          $cands['if-single-else'] = @'
-          #Requires AutoHotkey v2.0
-          F(true)
-          ExitApp(0)
-          F(c)
-          {
-              if (c)
-                  x := 1
-              else {
-                  x := 2
-              }
-          }
-          '@
-          $cands['scriptdir-concat'] = @'
-          #Requires AutoHotkey v2.0
-          P := A_ScriptDir . "\cand-log.log"
-          try FileDelete(P)
-          ExitApp(0)
-          '@
-          $cands['catch-call'] = @'
-          #Requires AutoHotkey v2.0
-          try {
-              x := 1
-          } catch {
-              F()
-          } finally {
-              x := 2
-          }
-          ExitApp(0)
-          F()
-          {
-              y := 1
-          }
-          '@
-          $cands['verbatim-test'] = '__COPYFILE__:test-finally-block.ahk'
-
-          $results = @()
-          foreach ($name in $cands.Keys) {
-            $file = "cand2-$name.ahk"
-            if ($cands[$name] -like '__COPYFILE__:*') {
-              Copy-Item $cands[$name].Substring(13) $file -Force
-            } else {
-              Set-Content $file $cands[$name] -Encoding utf8
-            }
-            $out = "$env:RUNNER_TEMP\cand-out.txt"
-            $err = "$env:RUNNER_TEMP\cand-err.txt"
-            $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', $file -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
-            $exited = $p.WaitForExit(10000)
-            $r = "exited=$exited"
-            if ($exited) { $p.Refresh(); $r += " code=$($p.ExitCode)" }
-            else {
-              try { $r += " uia=" + (Get-UiaText $p.Id) } catch { $r += " uia-error=$($_.Exception.Message)" }
-              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            }
-            $txt = ""
-            if (Test-Path $out) { $txt += Get-Content $out -Raw }
-            if (Test-Path $err) { $txt += Get-Content $err -Raw }
-            $r += " output=" + (($txt -replace "`r", " ") -replace "`n", " ; ")
-            $r = ($r.Trim() -replace "`r", " " -replace "`n", " ; ")
-            if ($r.Length -gt 1400) { $r = $r.Substring(0, 1400) }
-            $line = "CANDIDATE2 $name :: $r"
-            $results += $line
-            Write-Host "::error::$line"
-          }
-          $results | Out-File "diag2.txt" -Encoding utf8
-          Write-Host "Diagnostic termine : voir annotations CANDIDATE2 et diag2.txt"
-
       - name: Publier le resume et les logs
         if: always()
         shell: pwsh
         run: |
           "## Resultats du test AutoHotkey" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          foreach ($f in @("diag2.txt", "test-result.log")) {
-            if (Test-Path $f) {
-              "### $f" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-              Get-Content $f | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-            }
+          if (Test-Path "test-result.log") {
+            "### test-result.log" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            Get-Content "test-result.log" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
 
       - name: Archiver les logs
@@ -269,7 +122,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-logs
-          path: |
-            test-result.log
-            diag2.txt
+          path: test-result.log
           if-no-files-found: ignore

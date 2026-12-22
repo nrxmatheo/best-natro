@@ -76,9 +76,11 @@ TestRetourApresFinally()
         nm_HandleStickerStackInterrupt(1, 1, 1)
     }
 
+    ; Le Return sort de la fonction avant la fin du bloc : c'est pour
+    ; cela que Click("Up") (ligne d'origine) n'est jamais atteint.
+    ; Ne pas remettre de code apres ce Return : AutoHotkey v2 refuse
+    ; de charger un script contenant du code inaccessible.
     Return
-
-    ClickSimule := true         ; simule Click("Up") : jamais atteint
 }
 
 ; ----------------------------------------------------------------------------
