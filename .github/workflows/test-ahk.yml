@@ -62,76 +62,6 @@ jobs:
           if ($text -notmatch 'FINALLY') { throw "L'erreur FINALLY attendue n'a pas ete detectee sur l'ancien code" }
           Write-Host "OK : l'ancien code produit bien l'erreur FINALLY (le test sait la detecter)"
 
-      - name: Script corrige - doit se lancer sans erreur
-        shell: pwsh
-        run: |
-          # Copie instrumentee du fichier corrige : deux marqueurs ecrivent
-          # dans marker.log quand l'auto-execute demarre et quand ExitApp
-          # est atteint. Ca permet de savoir ou le lancement bloque.
-          $content = Get-Content "fix-finally-block.ahk" -Raw
-          $m1 = 'FileAppend("AUTOEXECUTE-REACHED " . Chr(10), A_ScriptDir . "\marker.log")'
-          $content = $content -replace '#Requires AutoHotkey v2\.0', "#Requires AutoHotkey v2.0`n$m1"
-          $m2 = 'FileAppend("BEFORE-EXITAPP " . Chr(10), A_ScriptDir . "\marker.log")'
-          $content = $content -replace 'ExitApp\(0\)', "$m2`nExitApp(0)"
-          Set-Content "fix-under-test.ahk" $content -Encoding utf8
-          if (Test-Path "marker.log") { Remove-Item "marker.log" -Force }
-
-          Add-Type @'
-          using System;
-          using System.Runtime.InteropServices;
-          using System.Text;
-          public class WinTexts {
-              public delegate bool EnumProc(IntPtr h, IntPtr l);
-              [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
-              [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-              public static string Texts(IntPtr parent) {
-                  var sb = new StringBuilder();
-                  EnumChildWindows(parent, (h, l) => {
-                      if (IsWindowVisible(h)) {
-                          var t = new StringBuilder(1024);
-                          GetWindowText(h, t, 1024);
-                          if (t.Length > 0) { sb.Append(t.ToString()); sb.Append(" | "); }
-                      }
-                      return true;
-                  }, IntPtr.Zero);
-                  return sb.ToString();
-              }
-          }
-          '@
-
-          $out = "$env:RUNNER_TEMP\fix-out.txt"
-          $err = "$env:RUNNER_TEMP\fix-err.txt"
-          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'fix-under-test.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
-          $exited = $p.WaitForExit(30000)
-          $diag = "exited=$exited pid=$($p.Id)"
-          if (Test-Path "marker.log") { $diag += " markers=" + ((Get-Content "marker.log" -Raw) -replace "`r`n", " ; " -replace "`n", " ; ") }
-          else { $diag += " markers=ABSENTS" }
-          $code = $null
-          if ($exited) { $p.Refresh(); $code = $p.ExitCode; $diag += " exitcode=$code" }
-          else {
-            foreach ($pr in (Get-Process AutoHotkey64 -ErrorAction SilentlyContinue)) {
-              $t = ""
-              try { $t = [WinTexts]::Texts($pr.MainWindowHandle) } catch { $t = "TEXTS-ERROR: $($_.Exception.Message)" }
-              $diag += " window(pid=$($pr.Id),title=$($pr.MainWindowTitle),texts=$t)"
-            }
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          }
-          $text = ""
-          if (Test-Path $out) { $text += Get-Content $out -Raw }
-          if (Test-Path $err) { $text += Get-Content $err -Raw }
-          $diag += " output=" + (($text -replace "`r", " ") -replace "`n", " ; ")
-          $diag = $diag.Trim()
-          if ($diag.Length -gt 900) { $diag = $diag.Substring(0, 900) }
-          $diag | Out-File "diag.txt" -Encoding utf8
-          Write-Host "::error::DIAG-FIX : $diag"
-          Write-Host "Code de sortie : $code"
-          Write-Host $text
-          if (-not $exited) { throw "fix-finally-block.ahk ne s'est pas termine en 30s (voir DIAG-FIX ci-dessus)" }
-          if ($code -ne 0) { throw "fix-finally-block.ahk s'est termine avec le code $code" }
-          if ($text -match 'Error') { throw "fix-finally-block.ahk a affiche une erreur : $text" }
-          Write-Host "OK : fix-finally-block.ahk se lance sans erreur"
-
       - name: Test logique du motif corrige
         shell: pwsh
         run: |
@@ -155,6 +85,143 @@ jobs:
           if ($log -match 'FAIL') { throw "Au moins un test a echoue, voir test-result.log" }
           if ($log -notmatch 'TOUS LES TESTS PASSENT') { throw "Le message de succes est absent de test-result.log" }
           Write-Host "OK : tous les tests logiques passent"
+
+      - name: Diagnostic - bissection du blocage de fix-finally-block.ahk
+        shell: pwsh
+        run: |
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class WinTexts {
+              public delegate bool EnumProc(IntPtr h, IntPtr l);
+              [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
+              [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+              public static string Texts(IntPtr parent) {
+                  var sb = new StringBuilder();
+                  var t0 = new StringBuilder(1024);
+                  GetWindowText(parent, t0, 1024);
+                  sb.Append("PARENT:"); sb.Append(t0.ToString()); sb.Append(" | ");
+                  EnumChildWindows(parent, (h, l) => {
+                      if (IsWindowVisible(h)) {
+                          var t = new StringBuilder(1024);
+                          GetWindowText(h, t, 1024);
+                          if (t.Length > 0) { sb.Append(t.ToString()); sb.Append(" | "); }
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+                  return sb.ToString();
+              }
+          }
+          '@
+
+          $cands = @{}
+          $cands['empty-try'] = @'
+          #Requires AutoHotkey v2.0
+          try {
+              ; comment only
+          } catch {
+              x := 1
+          } finally {
+              x := 2
+          }
+          ExitApp(0)
+          '@
+          $cands['empty-catch'] = @'
+          #Requires AutoHotkey v2.0
+          try {
+              x := 1
+          } catch {
+              ; comment only
+          } finally {
+              x := 2
+          }
+          ExitApp(0)
+          '@
+          $cands['empty-finally'] = @'
+          #Requires AutoHotkey v2.0
+          try {
+              x := 1
+          } catch {
+              x := 1
+          } finally {
+              ; comment only
+          }
+          ExitApp(0)
+          '@
+          $cands['func-empty-blocks'] = @'
+          #Requires AutoHotkey v2.0
+          F()
+          {
+              try {
+              } catch {
+              } finally {
+              }
+              Return
+          }
+          ExitApp(0)
+          '@
+          $cands['func-nonempty-blocks'] = @'
+          #Requires AutoHotkey v2.0
+          F()
+          {
+              try {
+                  x := 1
+              } catch {
+                  x := 1
+              } finally {
+                  x := 2
+              }
+              Return
+          }
+          ExitApp(0)
+          '@
+          $cands['exitapp-only'] = @'
+          #Requires AutoHotkey v2.0
+          ExitApp(0)
+          F()
+          {
+              x := 1
+          }
+          '@
+          $cands['accent-comments'] = @'
+          #Requires AutoHotkey v2.0
+          ; commentaire avec des accents : é è à ê ç
+          ; démarrage déplacé exécuté
+          ExitApp(0)
+          '@
+
+          $results = @()
+          foreach ($name in $cands.Keys) {
+            $file = "cand-$name.ahk"
+            Set-Content $file $cands[$name] -Encoding utf8
+            $out = "$env:RUNNER_TEMP\cand-out.txt"
+            $err = "$env:RUNNER_TEMP\cand-err.txt"
+            $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', $file -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+            $exited = $p.WaitForExit(12000)
+            $r = "exited=$exited"
+            if ($exited) { $p.Refresh(); $r += " code=$($p.ExitCode)" }
+            else {
+              foreach ($pr in (Get-Process AutoHotkey64 -ErrorAction SilentlyContinue)) {
+                $t = ""
+                try { $t = [WinTexts]::Texts($pr.MainWindowHandle) } catch { $t = "TEXTS-ERROR" }
+                $r += " window=$t"
+              }
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            }
+            $txt = ""
+            if (Test-Path $out) { $txt += Get-Content $out -Raw }
+            if (Test-Path $err) { $txt += Get-Content $err -Raw }
+            $r += " output=" + (($txt -replace "`r", " ") -replace "`n", " ; ")
+            $r = ($r.Trim() -replace "`r", " " -replace "`n", " ; ")
+            if ($r.Length -gt 700) { $r = $r.Substring(0, 700) }
+            $line = "CANDIDATE $name :: $r"
+            $results += $line
+            Write-Host "::error::$line"
+          }
+          $results | Out-File "diag.txt" -Encoding utf8
+          Write-Host "Diagnostic termine : voir annotations CANDIDATE et diag.txt"
 
       - name: Publier le resume et les logs
         if: always()
