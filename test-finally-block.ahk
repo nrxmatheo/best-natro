@@ -22,7 +22,7 @@ Failures := 0
 LogPath := A_ScriptDir . "\test-result.log"
 
 try FileDelete(LogPath)
-Log("=== Test du bloc finally corrige ===")
+WriteLog("=== Test du bloc finally corrige ===")
 
 RunAllTests()
 
@@ -51,8 +51,8 @@ RunAllTests()
     Check(InterruptCalls = "1,1,1;", "Test 3 : nm_HandleStickerStackInterrupt(1,1,1) appele une fois")
     Check(ClickSimule = true, "Test 3 : Click simule atteint quand aucun retour demande")
 
-    Log("Resultat : " . Checks . " verifications, " . Failures . " echec(s).")
-    Log(Failures = 0 ? "TOUS LES TESTS PASSENT" : "DES TESTS ONT ECHOUE")
+    WriteLog("Resultat : " . Checks . " verifications, " . Failures . " echec(s).")
+    WriteLog(Failures = 0 ? "TOUS LES TESTS PASSENT" : "DES TESTS ONT ECHOUE")
     ExitApp(Failures > 0 ? 1 : 0)
 }
 
@@ -70,7 +70,7 @@ TestRetourApresFinally()
     try {
         placeholder := 1        ; corps du try (remplace ton code d'origine)
     } catch {
-        Log("FAIL inattendu : exception attrapee par le catch du test 1")
+        WriteLog("FAIL inattendu : exception attrapee par le catch du test 1")
     } finally {
         GatherStartTime := 0
         nm_HandleStickerStackInterrupt(1, 1, 1)
@@ -141,14 +141,14 @@ Check(condition, label)
     global Checks, Failures
     Checks += 1
     if (condition)
-        Log("PASS : " . label)
+        WriteLog("PASS : " . label)
     else {
         Failures += 1
-        Log("FAIL : " . label)
+        WriteLog("FAIL : " . label)
     }
 }
 
-Log(text)
+WriteLog(text)
 {
     global LogPath
     FileAppend(text . "`n", LogPath, "UTF-8")

@@ -58,6 +58,18 @@ CorrigerExemple()
     ; ci-dessus au lieu de le déplacer (voir la variante ci-dessous).
 }
 
+; --- Bouchon pour que ce fichier puisse etre lance tel quel -------------
+; AutoHotkey v2 refuse de charger un script qui appelle une fonction
+; inexistante, meme dans une fonction jamais appelee. Cette version
+; vide permet donc de lancer ce fichier seul pour verifier qu'il
+; demarre sans erreur.
+; NE COPIE PAS ce bouchon dans ton script si tu as deja la vraie
+; fonction nm_HandleStickerStackInterrupt (doublon interdit).
+nm_HandleStickerStackInterrupt(a, b, c)
+{
+    Return
+}
+
 
 ; ---------- Variante : sortir seulement dans certains cas ----------
 ; Si le Return ne doit se faire que parfois (et que Click("Up") doit
