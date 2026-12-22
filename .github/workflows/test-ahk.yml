@@ -1,0 +1,103 @@
+name: Test AutoHotkey v2 (manuel)
+
+# Declenchement manuel uniquement (onglet Actions -> "Test AutoHotkey v2"
+# -> Run workflow). Aucun lancement automatique, aucun coût surprise.
+on:
+  workflow_dispatch:
+
+jobs:
+  test-ahk:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+
+      - name: Telecharger AutoHotkey v2.0.35
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\ahk.zip"
+          Invoke-WebRequest "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.35/AutoHotkey_2.0.35.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ahk" -Force
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP\ahk" -Recurse -Filter AutoHotkey64.exe | Select-Object -First 1).FullName
+          if (-not $exe) { throw "AutoHotkey64.exe introuvable apres extraction" }
+          Write-Host "AutoHotkey : $exe"
+          Write-Host "Version : $((Get-Item $exe).VersionInfo.FileVersion)"
+          "AHK_EXE=$exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Controle - l'ancien code casse doit echouer
+        shell: pwsh
+        run: |
+          $broken = @'
+          #Requires AutoHotkey v2.0
+          try {
+              x := 1
+          } catch {
+              y := 1
+          } finally {
+              GatherStartTime := 0
+              Return
+          }
+          '@
+          Set-Content "broken-finally.ahk" $broken -Encoding utf8
+          $out = "$env:RUNNER_TEMP\broken-out.txt"
+          $err = "$env:RUNNER_TEMP\broken-err.txt"
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'broken-finally.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          Write-Host "Code de sortie : $($p.ExitCode)"
+          $text = ""
+          if (Test-Path $out) { $text += Get-Content $out -Raw }
+          if (Test-Path $err) { $text += Get-Content $err -Raw }
+          Write-Host $text
+          if ($text -notmatch 'FINALLY') { throw "L'erreur FINALLY attendue n'a pas ete detectee sur l'ancien code" }
+          Write-Host "OK : l'ancien code produit bien l'erreur FINALLY (le test sait la detecter)"
+
+      - name: Script corrige - doit se lancer sans erreur
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\fix-out.txt"
+          $err = "$env:RUNNER_TEMP\fix-err.txt"
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'fix-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          Write-Host "Code de sortie : $($p.ExitCode)"
+          $text = ""
+          if (Test-Path $out) { $text += Get-Content $out -Raw }
+          if (Test-Path $err) { $text += Get-Content $err -Raw }
+          Write-Host $text
+          if ($p.ExitCode -ne 0) { throw "fix-finally-block.ahk s'est termine avec le code $($p.ExitCode)" }
+          if ($text -match 'Error') { throw "fix-finally-block.ahk a affiche une erreur : $text" }
+          Write-Host "OK : fix-finally-block.ahk se lance sans erreur"
+
+      - name: Test logique du motif corrige
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\test-out.txt"
+          $err = "$env:RUNNER_TEMP\test-err.txt"
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'test-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          Write-Host "Code de sortie : $($p.ExitCode)"
+          if (Test-Path $out) { Write-Host (Get-Content $out -Raw) }
+          if (Test-Path $err) { Write-Host (Get-Content $err -Raw) }
+          if (-not (Test-Path "test-result.log")) { throw "test-result.log introuvable : le script de test ne s'est pas execute correctement" }
+          $log = Get-Content "test-result.log" -Raw
+          Write-Host $log
+          if ($p.ExitCode -ne 0) { throw "test-finally-block.ahk s'est termine avec le code $($p.ExitCode)" }
+          if ($log -match 'FAIL') { throw "Au moins un test a echoue, voir test-result.log" }
+          if ($log -notmatch 'TOUS LES TESTS PASSENT') { throw "Le message de succes est absent de test-result.log" }
+          Write-Host "OK : tous les tests logiques passent"
+
+      - name: Publier le resume et le log
+        if: always()
+        shell: pwsh
+        run: |
+          "## Resultats du test AutoHotkey" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          if (Test-Path "test-result.log") {
+            Get-Content "test-result.log" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          } else {
+            "test-result.log absent (le script de test n'a pas pu s'executer)." | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
+      - name: Archiver test-result.log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-result-log
+          path: test-result.log
+          if-no-files-found: ignore
