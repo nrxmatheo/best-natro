@@ -1,9 +1,13 @@
 name: Test AutoHotkey v2 (manuel)
 
-# Declenchement manuel uniquement (onglet Actions -> "Test AutoHotkey v2"
-# -> Run workflow). Aucun lancement automatique, aucun coût surprise.
+# Declenchement manuel (onglet Actions -> "Test AutoHotkey v2" -> Run
+# workflow) ou lors d'un push sur la branche de test Arena. Une fois le
+# code fusionne dans main, relancer uniquement a la main.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - arena/39344a17-best-natro
 
 jobs:
   test-ahk:
