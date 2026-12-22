@@ -46,7 +46,14 @@ jobs:
           Set-Content "broken-finally.ahk" $broken -Encoding utf8
           $out = "$env:RUNNER_TEMP\broken-out.txt"
           $err = "$env:RUNNER_TEMP\broken-err.txt"
-          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'broken-finally.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'broken-finally.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $p.WaitForExit(60000)) {
+            Write-Host "AutoHotkey bloque, fenetres ouvertes :"
+            Get-Process AutoHotkey64 -ErrorAction SilentlyContinue | Format-Table Id, MainWindowTitle, Responding -AutoSize
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "Delai depasse (60s) pour broken-finally.ahk"
+          }
+          $p.Refresh()
           Write-Host "Code de sortie : $($p.ExitCode)"
           $text = ""
           if (Test-Path $out) { $text += Get-Content $out -Raw }
@@ -58,22 +65,70 @@ jobs:
       - name: Script corrige - doit se lancer sans erreur
         shell: pwsh
         run: |
+          # Copie instrumentee du fichier corrige : deux marqueurs ecrivent
+          # dans marker.log quand l'auto-execute demarre et quand ExitApp
+          # est atteint. Ca permet de savoir ou le lancement bloque.
+          $content = Get-Content "fix-finally-block.ahk" -Raw
+          $m1 = 'FileAppend("AUTOEXECUTE-REACHED " . Chr(10), A_ScriptDir . "\marker.log")'
+          $content = $content -replace '#Requires AutoHotkey v2\.0', "#Requires AutoHotkey v2.0`n$m1"
+          $m2 = 'FileAppend("BEFORE-EXITAPP " . Chr(10), A_ScriptDir . "\marker.log")'
+          $content = $content -replace 'ExitApp\(0\)', "$m2`nExitApp(0)"
+          Set-Content "fix-under-test.ahk" $content -Encoding utf8
+          if (Test-Path "marker.log") { Remove-Item "marker.log" -Force }
+
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class WinTexts {
+              public delegate bool EnumProc(IntPtr h, IntPtr l);
+              [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
+              [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+              public static string Texts(IntPtr parent) {
+                  var sb = new StringBuilder();
+                  EnumChildWindows(parent, (h, l) => {
+                      if (IsWindowVisible(h)) {
+                          var t = new StringBuilder(1024);
+                          GetWindowText(h, t, 1024);
+                          if (t.Length > 0) { sb.Append(t.ToString()); sb.Append(" | "); }
+                      }
+                      return true;
+                  }, IntPtr.Zero);
+                  return sb.ToString();
+              }
+          }
+          '@
+
           $out = "$env:RUNNER_TEMP\fix-out.txt"
           $err = "$env:RUNNER_TEMP\fix-err.txt"
-          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'fix-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
-          if (-not $p.WaitForExit(60000)) {
-            Write-Host "AutoHotkey bloque, fenetres ouvertes :"
-            Get-Process AutoHotkey64 -ErrorAction SilentlyContinue | Format-Table Id, MainWindowTitle, Responding -AutoSize
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'fix-under-test.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          $exited = $p.WaitForExit(30000)
+          $diag = "exited=$exited pid=$($p.Id)"
+          if (Test-Path "marker.log") { $diag += " markers=" + ((Get-Content "marker.log" -Raw) -replace "`r`n", " ; " -replace "`n", " ; ") }
+          else { $diag += " markers=ABSENTS" }
+          $code = $null
+          if ($exited) { $p.Refresh(); $code = $p.ExitCode; $diag += " exitcode=$code" }
+          else {
+            foreach ($pr in (Get-Process AutoHotkey64 -ErrorAction SilentlyContinue)) {
+              $t = ""
+              try { $t = [WinTexts]::Texts($pr.MainWindowHandle) } catch { $t = "TEXTS-ERROR: $($_.Exception.Message)" }
+              $diag += " window(pid=$($pr.Id),title=$($pr.MainWindowTitle),texts=$t)"
+            }
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "Delai depasse (60s) pour fix-finally-block.ahk"
           }
-          $p.Refresh()
-          Write-Host "Code de sortie : $($p.ExitCode)"
           $text = ""
           if (Test-Path $out) { $text += Get-Content $out -Raw }
           if (Test-Path $err) { $text += Get-Content $err -Raw }
+          $diag += " output=" + (($text -replace "`r", " ") -replace "`n", " ; ")
+          $diag = $diag.Trim()
+          if ($diag.Length -gt 900) { $diag = $diag.Substring(0, 900) }
+          $diag | Out-File "diag.txt" -Encoding utf8
+          Write-Host "::error::DIAG-FIX : $diag"
+          Write-Host "Code de sortie : $code"
           Write-Host $text
-          if ($p.ExitCode -ne 0) { throw "fix-finally-block.ahk s'est termine avec le code $($p.ExitCode)" }
+          if (-not $exited) { throw "fix-finally-block.ahk ne s'est pas termine en 30s (voir DIAG-FIX ci-dessus)" }
+          if ($code -ne 0) { throw "fix-finally-block.ahk s'est termine avec le code $code" }
           if ($text -match 'Error') { throw "fix-finally-block.ahk a affiche une erreur : $text" }
           Write-Host "OK : fix-finally-block.ahk se lance sans erreur"
 
@@ -82,7 +137,14 @@ jobs:
         run: |
           $out = "$env:RUNNER_TEMP\test-out.txt"
           $err = "$env:RUNNER_TEMP\test-err.txt"
-          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'test-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'test-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          if (-not $p.WaitForExit(60000)) {
+            Write-Host "AutoHotkey bloque, fenetres ouvertes :"
+            Get-Process AutoHotkey64 -ErrorAction SilentlyContinue | Format-Table Id, MainWindowTitle, Responding -AutoSize
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "Delai depasse (60s) pour test-finally-block.ahk"
+          }
+          $p.Refresh()
           Write-Host "Code de sortie : $($p.ExitCode)"
           if (Test-Path $out) { Write-Host (Get-Content $out -Raw) }
           if (Test-Path $err) { Write-Host (Get-Content $err -Raw) }
@@ -94,21 +156,25 @@ jobs:
           if ($log -notmatch 'TOUS LES TESTS PASSENT') { throw "Le message de succes est absent de test-result.log" }
           Write-Host "OK : tous les tests logiques passent"
 
-      - name: Publier le resume et le log
+      - name: Publier le resume et les logs
         if: always()
         shell: pwsh
         run: |
           "## Resultats du test AutoHotkey" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          if (Test-Path "test-result.log") {
-            Get-Content "test-result.log" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          } else {
-            "test-result.log absent (le script de test n'a pas pu s'executer)." | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          foreach ($f in @("diag.txt", "test-result.log")) {
+            if (Test-Path $f) {
+              "### $f" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+              Get-Content $f | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            }
           }
 
-      - name: Archiver test-result.log
+      - name: Archiver les logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-result-log
-          path: test-result.log
+          name: test-logs
+          path: |
+            test-result.log
+            diag.txt
+            marker.log
           if-no-files-found: ignore
