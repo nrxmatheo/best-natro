@@ -65,14 +65,46 @@ jobs:
       - name: Test logique du motif corrige
         shell: pwsh
         run: |
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public class WinTexts2 {
+              public delegate bool EnumProc(IntPtr h, IntPtr l);
+              [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
+              [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+              [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+              public static string Texts(IntPtr parent) {
+                  var sb = new StringBuilder();
+                  var pc = new StringBuilder(256); GetClassName(parent, pc, 256);
+                  var pt = new StringBuilder(2048); GetWindowText(parent, pt, 2048);
+                  sb.Append("PARENT["); sb.Append(pc.ToString()); sb.Append("]="); sb.Append(pt.ToString()); sb.Append(" | ");
+                  EnumChildWindows(parent, (h, l) => {
+                      var c = new StringBuilder(256); GetClassName(h, c, 256);
+                      var t = new StringBuilder(2048); GetWindowText(h, t, 2048);
+                      if (t.Length > 0) { sb.Append(c.ToString()); sb.Append("="); sb.Append(t.ToString()); sb.Append(" | "); }
+                      return true;
+                  }, IntPtr.Zero);
+                  return sb.ToString();
+              }
+          }
+          '@
           $out = "$env:RUNNER_TEMP\test-out.txt"
           $err = "$env:RUNNER_TEMP\test-err.txt"
           $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', 'test-finally-block.ahk' -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
-          if (-not $p.WaitForExit(60000)) {
-            Write-Host "AutoHotkey bloque, fenetres ouvertes :"
-            Get-Process AutoHotkey64 -ErrorAction SilentlyContinue | Format-Table Id, MainWindowTitle, Responding -AutoSize
+          if (-not $p.WaitForExit(30000)) {
+            $diag = "TEST-TIMEOUT pid=$($p.Id)"
+            foreach ($pr in (Get-Process AutoHotkey64 -ErrorAction SilentlyContinue)) {
+              $t = ""
+              try { $t = [WinTexts2]::Texts($pr.MainWindowHandle) } catch { $t = "TEXTS-ERROR: $($_.Exception.Message)" }
+              $diag += " window=$t"
+            }
+            $diag = ($diag -replace "`r", " " -replace "`n", " ; ").Trim()
+            if ($diag.Length -gt 1500) { $diag = $diag.Substring(0, 1500) }
+            $diag | Out-File "diag-test.txt" -Encoding utf8
+            Write-Host "::error::$diag"
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "Delai depasse (60s) pour test-finally-block.ahk"
+            throw "Delai depasse (30s) pour test-finally-block.ahk (voir TEST-TIMEOUT ci-dessus)"
           }
           $p.Refresh()
           Write-Host "Code de sortie : $($p.ExitCode)"
@@ -86,7 +118,8 @@ jobs:
           if ($log -notmatch 'TOUS LES TESTS PASSENT') { throw "Le message de succes est absent de test-result.log" }
           Write-Host "OK : tous les tests logiques passent"
 
-      - name: Diagnostic - bissection du blocage de fix-finally-block.ahk
+      - name: Diagnostic - bissection du blocage
+        if: always()
         shell: pwsh
         run: |
           Add-Type @'
@@ -97,18 +130,16 @@ jobs:
               public delegate bool EnumProc(IntPtr h, IntPtr l);
               [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, EnumProc cb, IntPtr l);
               [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-              [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+              [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
               public static string Texts(IntPtr parent) {
                   var sb = new StringBuilder();
-                  var t0 = new StringBuilder(1024);
-                  GetWindowText(parent, t0, 1024);
-                  sb.Append("PARENT:"); sb.Append(t0.ToString()); sb.Append(" | ");
+                  var pc = new StringBuilder(256); GetClassName(parent, pc, 256);
+                  var pt = new StringBuilder(2048); GetWindowText(parent, pt, 2048);
+                  sb.Append("PARENT["); sb.Append(pc.ToString()); sb.Append("]="); sb.Append(pt.ToString()); sb.Append(" | ");
                   EnumChildWindows(parent, (h, l) => {
-                      if (IsWindowVisible(h)) {
-                          var t = new StringBuilder(1024);
-                          GetWindowText(h, t, 1024);
-                          if (t.Length > 0) { sb.Append(t.ToString()); sb.Append(" | "); }
-                      }
+                      var c = new StringBuilder(256); GetClassName(h, c, 256);
+                      var t = new StringBuilder(2048); GetWindowText(h, t, 2048);
+                      if (t.Length > 0) { sb.Append(c.ToString()); sb.Append("="); sb.Append(t.ToString()); sb.Append(" | "); }
                       return true;
                   }, IntPtr.Zero);
                   return sb.ToString();
@@ -191,11 +222,51 @@ jobs:
           ; démarrage déplacé exécuté
           ExitApp(0)
           '@
+          $cands['call-below-try'] = @'
+          #Requires AutoHotkey v2.0
+          Main()
+          ExitApp(0)
+          Main()
+          {
+              try {
+                  x := 1
+              } catch {
+                  x := 1
+              } finally {
+                  x := 2
+              }
+          }
+          '@
+          $cands['undefined-in-func'] = @'
+          #Requires AutoHotkey v2.0
+          F()
+          {
+              UndefinedFunc(1, 2, 3)
+          }
+          ExitApp(0)
+          '@
+          $cands['toplevel-nonempty'] = @'
+          #Requires AutoHotkey v2.0
+          try {
+              x := 1
+          } catch {
+              x := 1
+          } finally {
+              x := 2
+          }
+          ExitApp(0)
+          '@
+          $cands['verbatim-fix'] = '__COPYFILE__:fix-finally-block.ahk'
+          $cands['verbatim-test'] = '__COPYFILE__:test-finally-block.ahk'
 
           $results = @()
           foreach ($name in $cands.Keys) {
             $file = "cand-$name.ahk"
-            Set-Content $file $cands[$name] -Encoding utf8
+            if ($cands[$name] -like '__COPYFILE__:*') {
+              Copy-Item $cands[$name].Substring(13) $file -Force
+            } else {
+              Set-Content $file $cands[$name] -Encoding utf8
+            }
             $out = "$env:RUNNER_TEMP\cand-out.txt"
             $err = "$env:RUNNER_TEMP\cand-err.txt"
             $p = Start-Process $env:AHK_EXE -ArgumentList '/ErrorStdOut', $file -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
@@ -215,7 +286,7 @@ jobs:
             if (Test-Path $err) { $txt += Get-Content $err -Raw }
             $r += " output=" + (($txt -replace "`r", " ") -replace "`n", " ; ")
             $r = ($r.Trim() -replace "`r", " " -replace "`n", " ; ")
-            if ($r.Length -gt 700) { $r = $r.Substring(0, 700) }
+            if ($r.Length -gt 900) { $r = $r.Substring(0, 900) }
             $line = "CANDIDATE $name :: $r"
             $results += $line
             Write-Host "::error::$line"
@@ -228,7 +299,7 @@ jobs:
         shell: pwsh
         run: |
           "## Resultats du test AutoHotkey" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          foreach ($f in @("diag.txt", "test-result.log")) {
+          foreach ($f in @("diag.txt", "diag-test.txt", "test-result.log")) {
             if (Test-Path $f) {
               "### $f" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
               Get-Content $f | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
@@ -243,5 +314,6 @@ jobs:
           path: |
             test-result.log
             diag.txt
+            diag-test.txt
             marker.log
           if-no-files-found: ignore
