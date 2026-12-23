@@ -21,7 +21,20 @@ jobs:
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\ahk.zip"
-          Invoke-WebRequest "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.35/AutoHotkey_2.0.35.zip" -OutFile $zip
+          $url = "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.35/AutoHotkey_2.0.35.zip"
+          $ok = $false
+          for ($attempt = 1; $attempt -le 4 -and -not $ok; $attempt++) {
+            try {
+              Invoke-WebRequest $url -OutFile $zip -TimeoutSec 120
+              if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 100000) { $ok = $true }
+              else { Write-Host "Tentative $attempt : fichier vide ou incomplet" }
+            } catch {
+              Write-Host "Tentative $attempt echouee : $($_.Exception.Message)"
+              Remove-Item $zip -Force -ErrorAction SilentlyContinue
+            }
+            if (-not $ok) { Start-Sleep 10 }
+          }
+          if (-not $ok) { throw "Echec du telechargement d'AutoHotkey apres 4 tentatives" }
           Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ahk" -Force
           $exe = (Get-ChildItem "$env:RUNNER_TEMP\ahk" -Recurse -Filter AutoHotkey64.exe | Select-Object -First 1).FullName
           if (-not $exe) { throw "AutoHotkey64.exe introuvable apres extraction" }
