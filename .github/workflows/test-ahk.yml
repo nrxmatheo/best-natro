@@ -122,5 +122,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-logs
-          path: test-result.log
+          path: |
+            test-result.log
+            macro-selftest.log
           if-no-files-found: ignore
