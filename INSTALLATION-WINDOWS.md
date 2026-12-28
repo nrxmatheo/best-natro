@@ -40,14 +40,30 @@ https://github.com/Davidonchik/rustify/releases/tag/v0.2.2
 
 Si tu veux t'assurer que le fichier n'a pas été corrompu :
 
-1. Ouvre le dossier **Téléchargements**
-2. Ouvre PowerShell dans ce dossier (clic droit → « Ouvrir ici dans PowerShell »)
-   — ou `Win + R`, tape `powershell`, Entrée, puis :
-   `cd $env:USERPROFILE\Downloads`
-3. Lance :
+1. Ouvre PowerShell (`Win + R`, tape `powershell`, Entrée).
+
+   ⚠️ PowerShell s'ouvre par défaut dans `C:\WINDOWS\system32` : il ne trouvera pas
+   le fichier tant que tu ne lui donnes pas le bon dossier. Si tu obtiens une erreur
+   « Impossible de trouver le chemin d'accès », c'est normal — passe à l'étape 2.
+2. Va dans ton dossier Téléchargements et vérifie que le fichier y est bien :
+
+```powershell
+cd $env:USERPROFILE\Downloads
+ls *Rustify*
+```
+
+   Tu dois voir `Rustify-0.2.2-windows-x86_64-Setup.exe` dans la liste.
+   *(Si la liste est vide : re-télécharge le fichier avec le lien de l'étape 1.)*
+3. Lance ensuite :
 
 ```powershell
 Get-FileHash .\Rustify-0.2.2-windows-x86_64-Setup.exe -Algorithm SHA256
+```
+
+   💡 Astuce — cette commande marche depuis n'importe quel dossier, sans le `cd` :
+
+```powershell
+Get-FileHash "$env:USERPROFILE\Downloads\Rustify-0.2.2-windows-x86_64-Setup.exe" -Algorithm SHA256
 ```
 
 Résultat attendu pour le Setup (et `e2d98b3d…15ffdf1` pour le portable) :
